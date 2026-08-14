@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Exca Cycle Timer Pro</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 12px; margin: 0; background: #f2f2f7; color: #1c1c1e; }
+        .card { background: white; padding: 15px; border-radius: 14px; margin-bottom: 12px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .cycle-badge { display: inline-block; background: #e5e5ea; padding: 4px 12px; border-radius: 20px; font-weight: bold; font-size: 13px; color: #3a3a3c; }
+        .phase-title { font-size: 22px; font-weight: 800; margin: 8px 0 2px 0; }
+        .time-display { font-size: 52px; font-family: "SF Pro Display", monospace; font-weight: 700; line-height: 1.1; }
+        .sub-time { font-size: 13px; color: #8e8e93; margin-top: 4px; }
+        
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+        .grid div { background: #e5e5ea; padding: 8px 4px; border-radius: 8px; text-align: center; font-size: 11px; }
+        .grid div span { font-weight: bold; font-family: monospace; display: block; font-size: 13px; margin-top: 2px; }
+        .active { border: 2px solid #007aff; background: #e1f0ff !important; font-weight: bold; }
+        
+        .delay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+        
+        .btn { width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 15px; font-weight: 700; color: white; margin-top: 6px; cursor: pointer; transition: transform 0.1s; }
+        .btn:active { transform: scale(0.98); }
+        .btn-next { background: #007aff; }
+        .btn-start { background: #34c759; }
+        .btn-pause { background: #ffcc00; color: #1c1c1e; }
+        .btn-reset { background: #ff3b30; }
+        .btn-delay { background: #8e8e93; color: white; }
+        .btn-delay.active-delay { background: #ff9500; animation: pulse 1s infinite alternate; }
+        .btn-export { background: #30b0c7; margin-top: 10px; }
+        
+        @keyframes pulse { from { opacity: 1; } to { opacity: 0.6; } }
+
+        .table-container { overflow-x: auto; margin-top: 10px; }
+        table { width: 100%; font-size: 11px; text-align: center; border-collapse: collapse; }
+        th, td { border-bottom: 1px solid #e5e5ea; padding: 6px 4px; }
+        th { background: #f8f8f8; color: #6c6c70; font-weight: 600; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <span class="cycle-badge" id="cycle-num">SIKLUS #1</span>
+    <div id="phase-name" class="phase-title" style="color: #ff9500;">DIGGING</div>
+    <div id="phase-time" class="time-display">00.0s</div>
+    <div class="sub-time" id="total-time">Total Siklus: 00.0s (Tunda: 0.0s)</div>
+</div>
+
+<!-- Grid Utama 4 Fase -->
+<div class="grid">
+    <div id="box-0" class="active">Digging<br><span id="t-0">0.0s</span></div>
+    <div id="box-1">Sw. Loaded<br><span id="t-1">0.0s</span></div>
+    <div id="box-2">Dumping<br><span id="t-2">0.0s</span></div>
+    <div id="box-3">Sw. Empty<br><span id="t-3">0.0s</span></div>
+</div>
+
+<!-- Tombol Tunda / Delay khusus -->
+<div class="delay-grid">
+    <button id="btn-waiting" class="btn btn-delay" onclick="toggleDelay('waiting')">WAITING: <span id="t-waiting">0.0s</span></button>
+    <button id="btn-hanging" class="btn btn-delay" onclick="toggleDelay('hanging')">HANGING: <span id="t-hanging">0.0s</span></button>
+</div>
+
+<!-- Tombol Kontrol Utama -->
+<button id="btn-next" class="btn btn-next" onclick="nextPhase()" style="display:none;">LANJUT KE SWING LOADED</button>
+<button id="btn-toggle" class="btn btn-start" onclick="toggleTimer()">START</button>
+<button class="btn btn-reset" onclick="resetAll()">RESET</button>
+
+<!-- Tabel Riwayat & Ekspor -->
+<div class="card" style="margin-top: 12px; text-align: left;">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+        <b>Riwayat Siklus Exca</b>
+        <button class="btn btn-export" style="width: auto; padding: 6px 12px; font-size: 12px; margin: 0;" onclick="exportCSV()">Ekspor CSV</button>
+    </div>
+    <div class="table-container">
+        <table id="history-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Dig</th>
+                    <th>SwIn</th><th>Dump</th>
+                    <th>SwOut</th>
+                    <th>Wait</th>
+                    <th>Hang</th>
+                    <th>Total</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const phases = [
+        { name: "DIGGING", color: "#ff9500" },
+        { name: "SWING LOADED", color: "#007aff" },
+        { name: "DUMPING", color: "#34c759" },
+        { name: "SWING EMPTY", color: "#af52de" }
+    ];
+
+    let currentPhase = 0;
+    let activeDelay = null; // null, 'waiting', atau 'hanging'
+    let isRunning = false;
+    let timer = null;
+    
+    let times = [0, 0, 0, 0];
+    let delays = { waiting: 0, hanging: 0 };
+    let cycleCount = 1;
+    let historyRecords = [];
+
+    function updateDisplay() {
+        if (activeDelay === 'waiting') {
+            document.getElementById("phase-name").innerText = "WAITING (TUNDA)";
+            document.getElementById("phase-name").style.color = "#8e8e93";
+        } else if (activeDelay === 'hanging') {
+            document.getElementById("phase-name").innerText = "HANGING (TUNDA)";
+            document.getElementById("phase-name").style.color = "#ff3b30";
+        } else {
+            document.getElementById("phase-name").innerText = phases[currentPhase].name;
+            document.getElementById("phase-name").style.color = phases[currentPhase].color;
+        }
+
+        document.getElementById("phase-time").innerText = (activeDelay ? delays[activeDelay] : times[currentPhase]).toFixed(1) + "s";
+        
+        let totalEffective = times.reduce((a, b) => a + b, 0);
+        let totalDelay = delays.waiting + delays.hanging;
+        let totalGross = totalEffective + totalDelay;
+        
+        document.getElementById("total-time").innerText = `Total: ${totalGross.toFixed(1)}s (Tunda: ${totalDelay.toFixed(1)}s)`;
+
+        // Update nilai pada 4 kotak fase
+        for (let i = 0; i < 4; i++) {
+            document.getElementById("t-" + i).innerText = times[i].toFixed(1) + "s";
+            document.getElementById("box-" + i).className = (i === currentPhase && !activeDelay) ? "active" : "";
+        }
+
+        // Update teks tombol delay
+        document.getElementById("t-waiting").innerText = delays.waiting.toFixed(1) + "s";
+        document.getElementById("t-hanging").innerText = delays.hanging.toFixed(1) + "s";
+
+        let nextIdx = (currentPhase + 1) % 4;
+        let btnText = (currentPhase === 3) ? "SIMPAN SIKLUS & MULAI DIGGING" : "LANJUT KE " + phases[nextIdx].name;
+        document.getElementById("btn-next").innerText = btnText;
+    }
+
+    function toggleTimer() {
+        if (isRunning) {
+            clearInterval(timer);
+            isRunning = false;
+            document.getElementById("btn-toggle").innerText = "START";
+            document.getElementById("btn-toggle").className = "btn btn-start";
+            document.getElementById("btn-next").style.display = "none";
+        } else {
+            timer = setInterval(() => {
+                if (activeDelay) {
+                    delays[activeDelay] += 0.1;
+                } else {
+                    times[currentPhase] += 0.1;
+                }
+                updateDisplay();
+            }, 100);
+            isRunning = true;
+            document.getElementById("btn-toggle").innerText = "PAUSE";
+            document.getElementById("btn-toggle").className = "btn btn-pause";
+            document.getElementById("btn-next").style.display = "block";
+        }
+    }
+
+    function toggleDelay(type) {
+        if (!isRunning) return; // Hanya bisa diaktifkan saat timer berjalan
+
+        const btnWait = document.getElementById("btn-waiting");
+        const btnHang = document.getElementById("btn-hanging");
+
+        if (activeDelay === type) {
+            // Matikan mode delay, kembali ke fase utama
+            activeDelay = null;
+            btnWait.classList.remove("active-delay");
+            btnHang.classList.remove("active-delay");
+        } else {
+            // Aktifkan mode delay yang dipilih
+            activeDelay = type;
+            btnWait.classList.toggle("active-delay", type === 'waiting');
+            btnHang.classList.toggle("active-delay", type === 'hanging');
+        }
+        updateDisplay();
+    }
+
+    function nextPhase() {
+        // Jika sedang dalam mode delay, matikan dulu delay-nya
+        if (activeDelay) {
+            toggleDelay(activeDelay);
+        }
+
+        if (currentPhase === 3) {
+            // Simpan riwayat
+            let totalGross = times.reduce((a, b) => a + b, 0) + delays.waiting + delays.hanging;
+            let record = {
+                cycle: cycleCount,
+                dig: times[0].toFixed(1),
+                swIn: times[1].toFixed(1),
+                dump: times[2].toFixed(1),
+                swOut: times[3].toFixed(1),
+                wait: delays.waiting.toFixed(1),
+                hang: delays.hanging.toFixed(1),
+                total: totalGross.toFixed(1)
+            };
+            
+            historyRecords.push(record);
+            renderTable();
+
+            // Reset untuk siklus baru
+            cycleCount++;
+            document.getElementById("cycle-num").innerText = "SIKLUS #" + cycleCount;
+            times = [0, 0, 0, 0];
+            delays = { waiting: 0, hanging: 0 };
+            currentPhase = 0;
+        } else {
+            currentPhase++;
+        }
+        updateDisplay();
+    }
+
+    function renderTable() {
+        let tbody = document.getElementById("history-table").querySelector("tbody");
+        tbody.innerHTML = "";
+        [...historyRecords].reverse().forEach(r => {
+            let row = `<tr>
+                <td><b>${r.cycle}</b></td>
+                <td>${r.dig}s</td>
+                <td>${r.swIn}s</td>
+                <td>${r.dump}s</td>
+                <td>${r.swOut}s</td>
+                <td style="color:#8e8e93">${r.wait}s</td>
+                <td style="color:#ff3b30">${r.hang}s</td>
+                <td><b>${r.total}s</b></td>
+            </tr>`;
+            tbody.innerHTML += row;
+        });
+    }
+
+    function resetAll() {
+        clearInterval(timer);
+        isRunning = false;
+        activeDelay = null;
+        currentPhase = 0;
+        times = [0, 0, 0, 0];
+        delays = { waiting: 0, hanging: 0 };
+        cycleCount = 1;
+        historyRecords = [];
+
+        document.getElementById("btn-waiting").classList.remove("active-delay");
+        document.getElementById("btn-hanging").classList.remove("active-delay");
+        document.getElementById("cycle-num").innerText = "SIKLUS #1";
+        document.getElementById("btn-toggle").innerText = "START";
+        document.getElementById("btn-toggle").className = "btn btn-start";
+        document.getElementById("btn-next").style.display = "none";
+        renderTable();
+        updateDisplay();
+    }
+
+    function exportCSV() {
+        if (historyRecords.length === 0) {
+            alert("Belum ada data siklus untuk diekspor!");
+            return;
+        }
+
+        let csv = "Siklus,Digging(s),Swing Loaded(s),Dumping(s),Swing Empty(s),Waiting(s),Hanging(s),Total Cycle Time(s)\n";
+        historyRecords.forEach(r => {
+            csv += `${r.cycle},${r.dig},${r.swIn},${r.dump},${r.swOut},${r.wait},${r.hang},${r.total}\n`;
+        });
+
+        let blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        let url = URL.createObjectURL(blob);
+        let a = document.createElement("a");
+        a.href = url;
+        a.download = `Exca_Cycle_Time_Log_${new Date().toISOString().slice(0,10)}.csv`;
+        a.click();
+    }
+</script>
+
+</body>
+</html>
